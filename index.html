@@ -97,6 +97,7 @@ button:disabled{opacity:.4;cursor:default}
 .pane{padding:8px 12px 10px;display:flex;flex-direction:column;gap:8px;overflow-y:auto;min-height:0}
 .shape{min-height:44px;border-radius:10px;border:1px solid var(--line);background:rgba(37,41,51,.7);font-size:11px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:3px}
 .shape svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8}
+.btn.tool-on{border:2px solid var(--accent);color:var(--accent);background:var(--soft)}
 .shape.on{border:2px solid var(--accent);color:var(--accent)}
 .gesture{display:flex;align-items:center;gap:10px;background:var(--field);border-radius:12px;padding:10px 12px;font-size:13px;color:var(--ink2)}
 .gesture svg{width:28px;height:28px;flex:0 0 auto}
@@ -190,6 +191,12 @@ kbd{font:inherit;font-size:12px;background:#252933;border:1px solid var(--line);
     <div class="pane" id="pane-paste" hidden>
       <p class="tip" id="noFloat">لا يوجد جزء ملصوق</p>
       <div id="floatCtl" hidden style="display:flex;flex-direction:column;gap:12px">
+        <div class="grid3">
+          <button class="btn" id="ferase" aria-pressed="false">ممحاة</button>
+          <button class="btn" id="frestore" aria-pressed="false">استرجاع</button>
+          <button class="btn" id="fmaskclr">إرجاع الممسوح</button>
+        </div>
+        <label class="slider" id="fbrushBox"><span class="h">حجم الممحاة <output id="fbrushV">30</output></span><input type="range" id="fbrush" min="6" max="120" value="30"></label>
         <label class="check"><input type="checkbox" id="fedgeOn" checked>شفافية الحواف (تنعيم)</label>
         <label class="slider strong" id="fedgeBox"><span class="h">قوة شفافية الحواف <output id="fedgeV">12</output></span><input type="range" id="fedge" min="1" max="80" value="12"></label>
         <label class="check"><input type="checkbox" id="fmatch" checked>مطابقة الإضاءة والألوان مع الصورة تلقائياً</label>
@@ -255,6 +262,8 @@ kbd{font:inherit;font-size:12px;background:#252933;border:1px solid var(--line);
     <div><kbd>V</kbd><span>قلب 180°</span></div>
     <div><kbd>H</kbd><span>إخفاء وإظهار التحديد</span></div>
     <div><kbd>G</kbd><span>تشغيل وإيقاف شفافية الحواف</span></div>
+    <div><kbd>X</kbd><span>الممحاة (مع Shift الاسترجاع)</span></div>
+    <div><kbd>[</kbd> <kbd>]</kbd><span>تصغير وتكبير الممحاة</span></div>
     <div><kbd>Delete</kbd><span>حذف الملصوق</span></div>
     <div><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd><span>الانتقال بين الصور</span></div>
     <div><kbd>R</kbd> <kbd>C</kbd> <kbd>A</kbd><span>مستطيل، دائرة، كامل الصورة</span></div>
@@ -413,7 +422,7 @@ function computeMatch(ph,f){
 
 /* ---------- history ---------- */
 function pushUndo(ph){ph.undo.push(cloneCanvas(ph.base)); if(ph.undo.length>20) ph.undo.shift(); ph.redo=[]}
-function undo(){const ph=P(); if(ph.float){ph.float=null; refresh(true); return} if(!ph.undo.length) return; ph.redo.push(ph.base); ph.base=ph.undo.pop(); refresh(true)}
+function undo(){const ph=P(); if(ph.float&&ph.float.mundo&&ph.float.mundo.length){const f=ph.float; f.mask=f.mundo.pop(); f.maskV=(f.maskV||0)+1; draw(); return} if(ph.float){ph.float=null; refresh(true); return} if(!ph.undo.length) return; ph.redo.push(ph.base); ph.base=ph.undo.pop(); refresh(true)}
 function redo(){const ph=P(); if(!ph.redo.length) return; ph.undo.push(ph.base); ph.base=ph.redo.pop(); refresh(true)}
 
 /* ---------- float (pasted part) ---------- */
@@ -431,9 +440,33 @@ function fitFloat(ph, src, from){
   f.ax=Math.max(.05,b.w/Math.max(1,a.w)); f.ay=Math.max(.05,b.h/Math.max(1,a.h)); computeMatch(ph,f); return f;
 }
 const SX=f=>f.scale*(f.ax||1), SY=f=>f.scale*(f.ay||1);
+/* the eraser paints into f.mask (same size as the part); masked pixels are cut out */
+function maskedCanvas(f){
+  const c=floatCanvas(f); if(!f.mask) return c;
+  if(f.mcache&&f.mbase===c&&f.mver===(f.maskV||0)) return f.mcache;
+  const o=cloneCanvas(c), g=o.getContext('2d'); g.globalCompositeOperation='destination-out'; g.drawImage(f.mask,0,0);
+  f.mcache=o; f.mbase=c; f.mver=f.maskV||0; return o;
+}
+function floatLocal(f,p){const a=-f.rot*Math.PI/180, dx=p.x-f.x, dy=p.y-f.y;
+  return {x:(dx*Math.cos(a)-dy*Math.sin(a))/(SX(f)*(f.flipH?-1:1))+f.src.width/2, y:(dx*Math.sin(a)+dy*Math.cos(a))/(SY(f)*(f.flipV?-1:1))+f.src.height/2}}
+let brush=null; // null | 'erase' | 'restore'
+let hover=null;
+function brushR(){return +$('fbrush').value/2}
+function maskDab(f,q,restore){
+  if(!f.mask){f.mask=newCanvas(f.src.width,f.src.height)}
+  const g=f.mask.getContext('2d'), s=tf().s, rx=brushR()/(s*Math.abs(SX(f))), ry=brushR()/(s*Math.abs(SY(f)));
+  g.save(); g.globalCompositeOperation=restore?'destination-out':'source-over'; g.translate(q.x,q.y); g.scale(rx,ry);
+  const gr=g.createRadialGradient(0,0,0,0,0,1); gr.addColorStop(0,'rgba(0,0,0,1)'); gr.addColorStop(.55,'rgba(0,0,0,1)'); gr.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=gr; g.beginPath(); g.arc(0,0,1,0,Math.PI*2); g.fill(); g.restore(); f.maskV=(f.maskV||0)+1;
+}
+function maskStroke(f,a,b,restore){const s=tf().s, step=Math.max(1,brushR()/(s*Math.max(Math.abs(SX(f)),.01))/3), d=Math.hypot(b.x-a.x,b.y-a.y), n=Math.max(1,Math.ceil(d/step));
+  for(let i=1;i<=n;i++) maskDab(f,{x:a.x+(b.x-a.x)*i/n,y:a.y+(b.y-a.y)*i/n},restore)}
+function pushMask(f){(f.mundo=f.mundo||[]).push(f.mask?cloneCanvas(f.mask):null); if(f.mundo.length>15) f.mundo.shift()}
+function setBrush(m){brush=m; $('ferase').classList.toggle('tool-on',m==='erase'); $('frestore').classList.toggle('tool-on',m==='restore');
+  $('ferase').setAttribute('aria-pressed',String(m==='erase')); $('frestore').setAttribute('aria-pressed',String(m==='restore')); cv.style.cursor=m?'none':''; draw()}
 function drawFloat(g,f){
   g.save(); g.translate(f.x,f.y); g.rotate(f.rot*Math.PI/180); g.scale(SX(f)*(f.flipH?-1:1), SY(f)*(f.flipV?-1:1));
-  g.globalAlpha=f.opacity; const c=floatCanvas(f); g.drawImage(c,-c.width/2,-c.height/2); g.restore();
+  g.globalAlpha=f.opacity; const c=maskedCanvas(f); g.drawImage(c,-c.width/2,-c.height/2); g.restore();
 }
 function commitFloat(ph){if(!ph.float) return; pushUndo(ph); const nb=cloneCanvas(ph.base); drawFloat(nb.getContext('2d'),ph.float); ph.base=nb; ph.float=null}
 function inFloat(f,p){
@@ -458,7 +491,9 @@ function render(){
   raf=0; scheduleSave(); ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0,0,cv.width,cv.height); const ph=P(); if(!ph||!W) return;
   const t=tf(), lw=1/t.s; ctx.setTransform(dpr*t.s,0,0,dpr*t.s,dpr*t.ox,dpr*t.oy); ctx.imageSmoothingQuality='high';
   ctx.drawImage(ph.base,0,0);
-  if(ph.float){const f=ph.float; drawFloat(ctx,f); if(hideSel) return;
+  if(ph.float){const f=ph.float; drawFloat(ctx,f);
+    if(brush&&hover){ctx.beginPath(); ctx.arc(hover.x,hover.y,brushR()*lw,0,Math.PI*2); ctx.lineWidth=3*lw; ctx.strokeStyle='rgba(0,0,0,.6)'; ctx.stroke(); ctx.lineWidth=1.5*lw; ctx.strokeStyle=brush==='erase'?'#fff':ACC; ctx.stroke()}
+    if(hideSel||brush) return;
     ctx.save(); ctx.translate(f.x,f.y); ctx.rotate(f.rot*Math.PI/180);
     const w=f.src.width*SX(f), h=f.src.height*SY(f);
     for(const [x,y] of [[w/2,0],[-w/2,0],[0,h/2],[0,-h/2]]){ctx.fillStyle=ACC;ctx.fillRect(x-5*lw,y-5*lw,10*lw,10*lw);ctx.lineWidth=2*lw;ctx.strokeStyle='#fff';ctx.strokeRect(x-5*lw,y-5*lw,10*lw,10*lw)}
@@ -483,12 +518,14 @@ function shapeHandles(sh,lw){const b=bounds(sh.pts), o=16*lw;
 function floatHandles(f){const w=f.src.width*SX(f)/2, h=f.src.height*SY(f)/2, a=f.rot*Math.PI/180, c=Math.cos(a), s=Math.sin(a);
   return [['x',w,0],['x',-w,0],['y',0,h],['y',0,-h]].map(([k,x,y])=>({k,x:f.x+x*c-y*s,y:f.y+x*s+y*c}))}
 /* ---------- touch & mouse ---------- */
+cv.addEventListener('pointerleave',()=>{if(brush&&!ptrs.size){hover=null; draw()}});
 const ptrs=new Map(); let drag=null, lastTap={t:0,x:0,y:0};
 function local(e){const r=cv.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top}}
 function pinchInfo(){const [a,b]=[...ptrs.values()];return {d:Math.hypot(a.x-b.x,a.y-b.y)||1, ang:Math.atan2(b.y-a.y,b.x-a.x), mx:(a.x+b.x)/2, my:(a.y+b.y)/2}}
 cv.addEventListener('pointerdown',e=>{
   const ph=P(); if(!ph) return; cv.setPointerCapture(e.pointerId); const l=local(e); ptrs.set(e.pointerId,l);
   if(ptrs.size===2){
+    if(drag&&drag.mode==='erase'&&ph.float){const f=ph.float, m=f.mundo&&f.mundo.pop(); f.mask=m||null; f.maskV=(f.maskV||0)+1}
     const pi=pinchInfo(), m=screenToImg(pi.mx,pi.my), fp=[...ptrs.values()].map(q=>screenToImg(q.x,q.y)).concat([m]);
     let kind='view';
     if(ph.float){ if(fp.some(q=>inFloat(ph.float,q))) kind='float' }
@@ -500,6 +537,7 @@ cv.addEventListener('pointerdown',e=>{
   }
   if(ptrs.size>2) return;
   const p=screenToImg(l.x,l.y), s=tf().s;
+  if(ph.float&&brush){const f=ph.float; pushMask(f); const q=floatLocal(f,p); maskDab(f,q,brush==='restore'); hover=p; drag={mode:'erase',last:q}; draw(); return}
   if(ph.float){
     const fh=floatHandles(ph.float).find(h=>Math.hypot(h.x-p.x,h.y-p.y)<26/s);
     if(fh){drag={mode:'fstretch',k:fh.k}; return}
@@ -514,6 +552,7 @@ cv.addEventListener('pointerdown',e=>{
   drag={mode:'pan',l0:l,px:view.px,py:view.py};
 });
 cv.addEventListener('pointermove',e=>{
+  if(brush&&P()){hover=screenToImg(local(e).x,local(e).y); if(!ptrs.size) draw()}
   if(!ptrs.has(e.pointerId)||!drag) return; const l=local(e); ptrs.set(e.pointerId,l); const ph=P();
   if(drag.mode==='pinch'){
     if(ptrs.size!==2) return;
@@ -528,6 +567,7 @@ cv.addEventListener('pointermove',e=>{
     draw(); return;
   }
   const p=screenToImg(l.x,l.y);
+  if(drag.mode==='erase'){if(ph.float){const q=floatLocal(ph.float,p); maskStroke(ph.float,drag.last,q,brush==='restore'); drag.last=q} hover=p; draw(); return}
   if(drag.mode==='float'){ph.float.x=drag.x0+p.x-drag.p0.x; ph.float.y=drag.y0+p.y-drag.p0.y}
   else if(drag.mode==='fstretch'){const f=ph.float, a=-f.rot*Math.PI/180, dx=p.x-f.x, dy=p.y-f.y;
     const lx=dx*Math.cos(a)-dy*Math.sin(a), ly=dx*Math.sin(a)+dy*Math.cos(a);
@@ -607,7 +647,7 @@ function refresh(tabs){
   $('undo').disabled=!ph.undo.length&&!ph.float; $('redo').disabled=!ph.redo.length;
   renderTargets();
   $('copy').disabled=!ph.shape; $('paste').disabled=!clip; renderClip();
-  $('noFloat').hidden=!!ph.float; $('floatCtl').hidden=!ph.float;
+  $('noFloat').hidden=!!ph.float; $('floatCtl').hidden=!ph.float; if(brush&&(!ph.float||pane!=='paste')) setBrush(null);
   if(ph.float){const on=ph.float.edgeOn!==false; $('fedge').value=ph.float.edge; $('fedgeV').textContent=ph.float.edge; $('fedgeOn').checked=on; $('fedge').disabled=!on; $('fedgeBox').style.opacity=on?1:.45; $('fmatch').checked=ph.float.useMatch}
   const a=ph.float?ph.float.adj:ADJ0();
   ADJK.forEach(k=>{const el=$('a-'+k); el.value=a[k]; el.disabled=!ph.float; $('a-'+k+'V').textContent=a[k]});
@@ -667,6 +707,10 @@ $('recopy').onclick=()=>{
   if(i>=0&&i!==cur) selectPhoto(i); else refresh(true);
   showPane('sel'); toast('عدّل التحديد ثم اضغط نسخ');
 };
+$('ferase').onclick=()=>setBrush(brush==='erase'?null:'erase');
+$('frestore').onclick=()=>setBrush(brush==='restore'?null:'restore');
+$('fmaskclr').onclick=()=>{const f=P().float; if(f&&f.mask){pushMask(f); f.mask=null; f.maskV=(f.maskV||0)+1; draw()}};
+$('fbrush').oninput=e=>{$('fbrushV').textContent=e.target.value; draw()};
 $('fedgeOn').onchange=e=>{const f=P().float; if(f){f.edgeOn=e.target.checked; refresh()}};
 $('fedge').oninput=e=>{const f=P().float; $('fedgeV').textContent=e.target.value; if(f){f.edge=+e.target.value; draw()}};
 $('fmatch').onchange=e=>{const ph=P(), f=ph.float; if(f){f.useMatch=e.target.checked; if(f.useMatch) computeMatch(ph,f); draw()}};
@@ -707,6 +751,8 @@ document.addEventListener('keydown',e=>{
   else if(lk==='q'||lk==='e'){if(ph.float){ph.float.rot=(ph.float.rot||0)+(lk==='e'?1:-1)*(e.shiftKey?10:2); draw()}}
   else if(k==='Enter'&&!(tg&&tg.tagName==='BUTTON')){if(!$('paste').disabled) $('paste').click()}
   else if(lk==='g'){if(ph.float){$('fedgeOn').click()}}
+  else if(lk==='x'){if(ph.float){if(pane!=='paste') showPane('paste'); setBrush(e.shiftKey?(brush==='restore'?null:'restore'):(brush==='erase'?null:'erase'))}}
+  else if(k==='['||k===']'||c==='BracketLeft'||c==='BracketRight'){const el=$('fbrush'); el.value=+el.value+((k===']'||c==='BracketRight')?6:-6); $('fbrushV').textContent=el.value; draw()}
   else if(lk==='f'){$('fflipH').click()}
   else if(lk==='v'){$('fflipV').click()}
   else if(lk==='h'){$('eye').click()}
@@ -813,7 +859,7 @@ async function saveState(){
     if(samples||!photos.length){await idbDo('readwrite',st=>st.delete('state')); return}
     const ps=[];
     for(const ph of photos){
-      let f=null; if(ph.float){const {src,cache,cacheKey,...rest}=ph.float; f={...rest, src:await cblob(src)}}
+      let f=null; if(ph.float){const {src,cache,cacheKey,mask,mcache,mbase,mundo,...rest}=ph.float; f={...rest, src:await cblob(src), mask:mask?await new Promise(r=>mask.toBlob(r,'image/png')):null}}
       ps.push({base:await cblob(ph.base), orig:await cblob(ph.orig), shape:ph.shape, float:f});
     }
     const st={v:1, cur, view:{...view}, pane, editing:!$('editor').hidden, photos:ps};
@@ -827,7 +873,7 @@ async function restoreState(){
     const ps=[];
     for(const p of st.photos){
       const ph={base:await toCanvas(p.base), orig:await toCanvas(p.orig), shape:p.shape, float:null, undo:[], redo:[]};
-      if(p.float){const src=await toCanvas(p.float.src); ph.float={...p.float, src, cache:null, cacheKey:''}}
+      if(p.float){const src=await toCanvas(p.float.src), mask=p.float.mask?await toCanvas(p.float.mask):null; ph.float={...p.float, src, mask, cache:null, cacheKey:''}}
       ps.push(ph);
     }
     photos=ps; samples=false; cur=Math.min(st.cur||0,photos.length-1); renderHome();
