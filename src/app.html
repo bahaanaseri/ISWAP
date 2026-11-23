@@ -101,6 +101,10 @@ button:disabled{opacity:.4;cursor:default}
 .cmp{position:relative;flex:1 1 auto;min-height:200px;border-radius:18px;overflow:hidden;border:1px solid var(--line);background:var(--stage);touch-action:none}
 .cmp canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 .cmp .pill{position:absolute;top:10px;font-size:12px;padding:3px 10px;border-radius:999px}
+.keys{background:var(--panel,#1C1F27);border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:7px;font-size:13px;max-width:420px;width:100%;max-height:80vh;overflow:auto}
+.keys div{display:flex;align-items:center;gap:4px}.keys span{margin-inline-start:auto;color:var(--muted,#9AA1B2);text-align:left}
+kbd{font:inherit;font-size:12px;background:#252933;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:1px 7px;direction:ltr}
+@media (pointer:coarse){.desk{display:none!important}}
 .overlay{position:fixed;inset:0;background:rgba(10,11,14,.94);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;z-index:20}
 .overlay img{max-height:70%;max-width:100%;border-radius:10px;border:1px solid var(--line)}
 @media (prefers-reduced-motion:reduce){.toast{transition:none}}
@@ -143,6 +147,7 @@ button:disabled{opacity:.4;cursor:default}
       <button id="zin" aria-label="تكبير العرض">+</button>
       <button id="zout" aria-label="تصغير العرض">−</button>
       <button id="eye" aria-pressed="false" style="width:auto;padding:0 12px;font-size:13px">إخفاء التحديد</button>
+      <button id="keysBtn" class="desk" style="width:auto;padding:0 12px;font-size:13px">اختصارات ⌨</button>
     </div>
     <div class="toast" id="toast"></div>
   </div>
@@ -222,6 +227,31 @@ button:disabled{opacity:.4;cursor:default}
 </section>
 </div>
 
+<div class="overlay" id="keysOv" hidden>
+  <div class="keys">
+    <b>اختصارات الكيبورد</b>
+    <div><kbd>الأسهم</kbd><span>تحريك الجزء أو الشكل (مع Shift أسرع)</span></div>
+    <div><kbd>+</kbd> <kbd>-</kbd><span>تكبير وتصغير الجزء أو الشكل</span></div>
+    <div><kbd>Alt</kbd>+<kbd>← →</kbd><span>تضييق وتعريض</span></div>
+    <div><kbd>Alt</kbd>+<kbd>↑ ↓</kbd><span>تطويل وتقصير</span></div>
+    <div><kbd>Q</kbd> <kbd>E</kbd><span>تدوير الجزء يساراً ويميناً</span></div>
+    <div><kbd>Ctrl</kbd>+<kbd>C</kbd><span>نسخ التحديد</span></div>
+    <div><kbd>Ctrl</kbd>+<kbd>V</kbd> أو <kbd>Enter</kbd><span>لصق</span></div>
+    <div><kbd>F</kbd><span>قلب أفقي</span></div>
+    <div><kbd>V</kbd><span>قلب 180°</span></div>
+    <div><kbd>H</kbd><span>إخفاء وإظهار التحديد</span></div>
+    <div><kbd>G</kbd><span>تشغيل وإيقاف شفافية الحواف</span></div>
+    <div><kbd>Delete</kbd><span>حذف الملصوق</span></div>
+    <div><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd><span>الانتقال بين الصور</span></div>
+    <div><kbd>R</kbd> <kbd>C</kbd> <kbd>A</kbd><span>مستطيل، دائرة، كامل الصورة</span></div>
+    <div><kbd>0</kbd><span>إرجاع حجم العرض</span></div>
+    <div><kbd>Ctrl</kbd>+<kbd>Z</kbd><span>تراجع (مع Shift إعادة)</span></div>
+    <div><kbd>Ctrl</kbd>+<kbd>S</kbd><span>حفظ الصورة</span></div>
+    <div><kbd>Esc</kbd><span>رجوع أو إغلاق</span></div>
+    <div><kbd>Shift</kbd>+عجلة الماوس<span>تدوير الجزء</span></div>
+  </div>
+  <button class="btn" id="keysClose">إغلاق</button>
+</div>
 <div class="overlay" id="saveOv" hidden>
   <img id="saveImg" alt="الصورة النهائية">
   <p class="tip">اضغط مطولاً على الصورة واختر "حفظ الصورة".</p>
@@ -520,6 +550,7 @@ function addPointAt(p){
 }
 cv.addEventListener('wheel',e=>{
   e.preventDefault(); const ph=P(), l=local(e), p=screenToImg(l.x,l.y), k=Math.exp(-e.deltaY*.0015);
+  if(e.shiftKey&&ph.float){ph.float.rot=(ph.float.rot||0)+(e.deltaY>0?2:-2); draw(); return}
   if(ph.float&&inFloat(ph.float,p)){ph.float.scale=Math.max(.05,Math.min(8,ph.float.scale*k)); draw()}
   else if(ph.shape&&!ph.float&&inShape(ph.shape,p)){const c=centroid(ph.shape.pts); ph.shape.pts.forEach(q=>{q.x=c.x+(q.x-c.x)*k;q.y=c.y+(q.y-c.y)*k}); draw()}
   else zoomAt(k,l.x,l.y);
@@ -633,7 +664,46 @@ $('grip').onclick=()=>{const pnl=$('panel'), min=pnl.classList.toggle('min'); $(
 $('eye').onclick=()=>{hideSel=!hideSel; $('eye').textContent=hideSel?'إظهار التحديد':'إخفاء التحديد'; $('eye').setAttribute('aria-pressed',String(hideSel)); $('eye').style.borderColor=hideSel?'var(--accent)':''; draw()};
 $('undo').onclick=undo; $('redo').onclick=redo;
 $('zin').onclick=()=>zoomAt(1.25,W/2,H/2); $('zout').onclick=()=>zoomAt(.8,W/2,H/2);
-document.addEventListener('keydown',e=>{if(!$('editor').hidden&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault(); e.shiftKey?redo():undo()}});
+$('keysBtn').onclick=()=>$('keysOv').hidden=false; $('keysClose').onclick=()=>$('keysOv').hidden=true;
+function nudge(dx,dy){const ph=P(), a=screenToImg(0,0), b=screenToImg(dx,dy), mx=b.x-a.x, my=b.y-a.y;
+  if(ph.float){ph.float.x+=mx; ph.float.y+=my} else if(ph.shape){ph.shape.pts.forEach(q=>{q.x+=mx;q.y+=my})} else {view.px+=dx; view.py+=dy} draw()}
+function scaleSel(kx,ky){const ph=P();
+  if(ph.float){const f=ph.float; if(kx===ky) f.scale=Math.max(.05,Math.min(8,f.scale*kx)); else {f.ax=Math.max(.05,(f.ax||1)*kx); f.ay=Math.max(.05,(f.ay||1)*ky)}}
+  else if(ph.shape){const c=centroid(ph.shape.pts); ph.shape.pts.forEach(q=>{q.x=c.x+(q.x-c.x)*kx; q.y=c.y+(q.y-c.y)*ky})}
+  else if(kx===ky) zoomAt(kx,W/2,H/2);
+  draw()}
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){ if(!$('keysOv').hidden){$('keysOv').hidden=true; return} if(!$('saveOv').hidden){$('saveOv').hidden=true; return} if(!$('result').hidden){go('editor'); return} return }
+  const ctl=e.ctrlKey||e.metaKey, k=e.key, c=e.code||'', lk=/^Key[A-Z]$/.test(c)?c.slice(3).toLowerCase():/^(Digit|Numpad)[0-9]$/.test(c)?c.slice(-1):k.toLowerCase();
+  if(!$('result').hidden){ if(ctl&&lk==='s'){e.preventDefault(); $('save').click()} return }
+  if($('editor').hidden) return;
+  if(ctl&&lk==='z'){e.preventDefault(); e.shiftKey?redo():undo(); return}
+  if(ctl&&lk==='y'){e.preventDefault(); redo(); return}
+  if(ctl&&lk==='s'){e.preventDefault(); go('result'); setTimeout(()=>$('save').click(),50); return}
+  if(ctl&&lk==='c'&&!String(getSelection())){e.preventDefault(); if(!$('copy').disabled) $('copy').click(); return}
+  if(ctl&&lk==='v'){e.preventDefault(); if(!$('paste').disabled) $('paste').click(); return}
+  if(ctl) return;
+  const tg=e.target, typing=tg&&(tg.tagName==='TEXTAREA'||(tg.tagName==='INPUT'&&tg.type!=='checkbox'&&tg.type!=='range')); if(typing) return;
+  if(tg&&tg.tagName==='INPUT'&&tg.type==='range'&&k.startsWith('Arrow')) return;
+  const ph=P(), st=e.shiftKey?20:3, arrows={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
+  let done=true;
+  if(arrows[k]){const [x,y]=arrows[k]; if(e.altKey){const g=e.shiftKey?1.1:1.03; x?scaleSel(x>0?g:1/g,1):scaleSel(1,y<0?g:1/g); if(ph.float) computeMatch(ph,ph.float)} else nudge(x*st,y*st)}
+  else if(k==='+'||k==='='||c==='NumpadAdd'||c==='Equal'){scaleSel(1.05,1.05)}
+  else if(k==='-'||k==='_'||c==='NumpadSubtract'||c==='Minus'){scaleSel(1/1.05,1/1.05)}
+  else if(lk==='q'||lk==='e'){if(ph.float){ph.float.rot=(ph.float.rot||0)+(lk==='e'?1:-1)*(e.shiftKey?10:2); draw()}}
+  else if(k==='Enter'&&!(tg&&tg.tagName==='BUTTON')){if(!$('paste').disabled) $('paste').click()}
+  else if(lk==='g'){if(ph.float){$('fedgeOn').click()}}
+  else if(lk==='f'){$('fflipH').click()}
+  else if(lk==='v'){$('fflipV').click()}
+  else if(lk==='h'){$('eye').click()}
+  else if(k==='Delete'||k==='Backspace'){if(ph.float) $('fcancel').click(); else done=false}
+  else if(lk>='1'&&lk<='3'&&lk.length===1){const i=+lk-1; if(i<photos.length&&i!==cur) selectPhoto(i)}
+  else if(lk==='0'){view.zoom=1; view.px=0; view.py=0; draw()}
+  else if('rca'.includes(lk)&&lk.length===1){const b=document.querySelector(`[data-shape="${({r:'rect',c:'circle',a:'full'})[lk]}"]`); if(b) b.click()}
+  else if(k==='?'){$('keysOv').hidden=false}
+  else done=false;
+  if(done) e.preventDefault();
+});
 
 /* ---------- views ---------- */
 function go(v){['home','editor','result'].forEach(x=>$(x).hidden=x!==v); if(v==='editor'){resize(); refresh(true)} if(v==='result') drawCmp(); if(v==='home') renderHome()}
@@ -704,7 +774,9 @@ $('save').onclick=async()=>{
   if(dl&&blob){try{await dl.save({filename:`iswap-${cur+1}.png`,data:blob}); return}catch(err){if(err&&err.code==='declined') return}}
   if(!window.claude&&blob){ // standalone site (GitHub Pages): share sheet on phones, normal download elsewhere
     const file=new File([blob],`iswap-${cur+1}.png`,{type:'image/png'});
-    try{ if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file]}); return} }catch(err){ if(err&&err.name==='AbortError') return }
+    const touch=matchMedia('(pointer:coarse)').matches;
+    if(!touch&&window.showSaveFilePicker){ try{const h=await showSaveFilePicker({suggestedName:file.name,types:[{description:'صورة PNG',accept:{'image/png':['.png']}}]}); const w=await h.createWritable(); await w.write(blob); await w.close(); const sb=$('save'), t0=sb.textContent; sb.textContent='تم الحفظ ✓'; setTimeout(()=>sb.textContent=t0,2000); return}catch(err){ if(err&&err.name==='AbortError') return } }
+    if(touch) try{ if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file]}); return} }catch(err){ if(err&&err.name==='AbortError') return }
     const iOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
     if(!iOS) try{const u=URL.createObjectURL(blob), a=document.createElement('a'); a.href=u; a.download=file.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),4000); return}catch(_){}
   }
