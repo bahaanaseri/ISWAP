@@ -28,6 +28,18 @@ button:disabled{opacity:.4;cursor:default}
 .ibtn svg{width:20px;height:20px}
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.grid4 .btn{padding:0 4px;font-size:12.5px}
+/* computer: tools as a sidebar beside a large photo, inside the app */
+@media (min-width:900px) and (pointer:fine){
+  #editor{max-width:1440px;display:grid;grid-template-columns:380px minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr)}
+  #editor .top,#editor .ptabs{grid-column:1/-1}
+  #editor .stage{grid-column:2;grid-row:3;min-height:0;border-radius:14px 0 0 0}
+  #editor .panel{position:relative;grid-column:1;grid-row:3;max-height:none;min-height:0;border-radius:0;background:var(--panel);-webkit-backdrop-filter:none;backdrop-filter:none;border-inline-end:1px solid var(--line)}
+  #editor .grip{display:none}
+  #editor .panel.min .seg,#editor .panel.min .pane{display:flex!important}
+  #editor .seg{display:grid!important}
+}
 .grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .lbl{font-size:13px;color:var(--muted)}
 .tip{font-size:13px;color:var(--ink2);line-height:1.6;margin:0}
@@ -183,6 +195,13 @@ kbd{font:inherit;font-size:12px;background:#252933;border:1px solid var(--line);
           <button class="btn" id="fmaskclr">إرجاع الممسوح</button>
         </div>
         <label class="slider" id="fbrushBox"><span class="h">حجم الممحاة <output id="fbrushV">30</output></span><input type="range" id="fbrush" min="6" max="120" value="30"></label>
+        <label class="slider"><span class="h">نعومة أطراف الممحاة <output id="fsoftV">60</output></span><input type="range" id="fsoft" min="0" max="100" value="60"></label>
+        <div class="grid4">
+          <button class="btn" id="fbig" aria-label="تكبير الجزء">تكبير +</button>
+          <button class="btn" id="fsmall" aria-label="تصغير الجزء">تصغير −</button>
+          <button class="btn" id="frotR" aria-label="تدوير لليمين">تدوير ↻</button>
+          <button class="btn" id="frotL" aria-label="تدوير لليسار">تدوير ↺</button>
+        </div>
         <label class="check"><input type="checkbox" id="fedgeOn" checked>شفافية الحواف (تنعيم)</label>
         <label class="slider strong" id="fedgeBox"><span class="h">قوة شفافية الحواف <output id="fedgeV">12</output></span><input type="range" id="fedge" min="1" max="80" value="12"></label>
         <label class="check"><input type="checkbox" id="fmatch" checked>مطابقة الإضاءة والألوان مع الصورة تلقائياً</label>
@@ -442,7 +461,7 @@ function maskDab(f,q,restore){
   if(!f.mask){f.mask=newCanvas(f.src.width,f.src.height)}
   const g=f.mask.getContext('2d'), s=tf().s, rx=brushR()/(s*Math.abs(SX(f))), ry=brushR()/(s*Math.abs(SY(f)));
   g.save(); g.globalCompositeOperation=restore?'destination-out':'source-over'; g.translate(q.x,q.y); g.scale(rx,ry);
-  const gr=g.createRadialGradient(0,0,0,0,0,1); gr.addColorStop(0,'rgba(0,0,0,1)'); gr.addColorStop(.55,'rgba(0,0,0,1)'); gr.addColorStop(1,'rgba(0,0,0,0)');
+  const gr=g.createRadialGradient(0,0,0,0,0,1); gr.addColorStop(0,'rgba(0,0,0,1)'); gr.addColorStop(Math.max(.05,1-(+$('fsoft').value)/100*.95),'rgba(0,0,0,1)'); gr.addColorStop(1,'rgba(0,0,0,0)');
   g.fillStyle=gr; g.beginPath(); g.arc(0,0,1,0,Math.PI*2); g.fill(); g.restore(); f.maskV=(f.maskV||0)+1;
 }
 function maskStroke(f,a,b,restore){const s=tf().s, step=Math.max(1,brushR()/(s*Math.max(Math.abs(SX(f)),.01))/3), d=Math.hypot(b.x-a.x,b.y-a.y), n=Math.max(1,Math.ceil(d/step));
@@ -696,6 +715,17 @@ $('recopy').onclick=()=>{
 $('ferase').onclick=()=>setBrush(brush==='erase'?null:'erase');
 $('frestore').onclick=()=>setBrush(brush==='restore'?null:'restore');
 $('fmaskclr').onclick=()=>{const f=P().float; if(f&&f.mask){pushMask(f); f.mask=null; f.maskV=(f.maskV||0)+1; draw()}};
+$('fsoft').oninput=e=>{$('fsoftV').textContent=e.target.value};
+function holdBtn(id,fn,done){const el=$(id); let t=0, iv=0;
+  const stop=()=>{if(t||iv){clearTimeout(t); clearInterval(iv); t=iv=0; done&&done()}};
+  el.addEventListener('pointerdown',e=>{if(e.button>0) return; e.preventDefault(); fn(); t=setTimeout(()=>{iv=setInterval(fn,50)},350)});
+  ['pointerup','pointerleave','pointercancel'].forEach(k=>el.addEventListener(k,stop));
+  el.addEventListener('click',e=>{if(e.detail===0){fn(); done&&done()}})}
+const fdone=()=>{const ph=P(); if(ph.float&&ph.float.useMatch){computeMatch(ph,ph.float); draw()}};
+holdBtn('fbig',()=>{if(P().float) scaleSel(1.03,1.03)},fdone);
+holdBtn('fsmall',()=>{if(P().float) scaleSel(1/1.03,1/1.03)},fdone);
+holdBtn('frotR',()=>{const f=P().float; if(f){f.rot=(f.rot||0)+2; draw()}});
+holdBtn('frotL',()=>{const f=P().float; if(f){f.rot=(f.rot||0)-2; draw()}});
 $('fbrush').oninput=e=>{$('fbrushV').textContent=e.target.value; draw()};
 $('fedgeOn').onchange=e=>{const f=P().float; if(f){f.edgeOn=e.target.checked; refresh()}};
 $('fedge').oninput=e=>{const f=P().float; $('fedgeV').textContent=e.target.value; if(f){f.edge=+e.target.value; draw()}};
