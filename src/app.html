@@ -195,7 +195,8 @@ kbd{font:inherit;font-size:12px;background:#252933;border:1px solid var(--line);
           <button class="btn" id="fmaskclr">إرجاع الممسوح</button>
         </div>
         <label class="slider" id="fbrushBox"><span class="h">حجم الممحاة <output id="fbrushV">30</output></span><input type="range" id="fbrush" min="6" max="120" value="30"></label>
-        <label class="slider"><span class="h">نعومة أطراف الممحاة <output id="fsoftV">60</output></span><input type="range" id="fsoft" min="0" max="100" value="60"></label>
+        <label class="slider"><span class="h">قوة المسح <output id="fstrengthV">50%</output></span><input type="range" id="fstrength" min="5" max="100" value="50"></label>
+        <label class="slider"><span class="h">نعومة أطراف الممحاة <output id="fsoftV">80</output></span><input type="range" id="fsoft" min="0" max="100" value="80"></label>
         <div class="grid4">
           <button class="btn" id="fbig" aria-label="تكبير الجزء">تكبير +</button>
           <button class="btn" id="fsmall" aria-label="تصغير الجزء">تصغير −</button>
@@ -457,15 +458,25 @@ function floatLocal(f,p){const a=-f.rot*Math.PI/180, dx=p.x-f.x, dy=p.y-f.y;
 let brush=null; // null | 'erase' | 'restore'
 let hover=null;
 function brushR(){return +$('fbrush').value/2}
-function maskDab(f,q,restore){
-  if(!f.mask){f.mask=newCanvas(f.src.width,f.src.height)}
-  const g=f.mask.getContext('2d'), s=tf().s, rx=brushR()/(s*Math.abs(SX(f))), ry=brushR()/(s*Math.abs(SY(f)));
-  g.save(); g.globalCompositeOperation=restore?'destination-out':'source-over'; g.translate(q.x,q.y); g.scale(rx,ry);
-  const gr=g.createRadialGradient(0,0,0,0,0,1); gr.addColorStop(0,'rgba(0,0,0,1)'); gr.addColorStop(Math.max(.05,1-(+$('fsoft').value)/100*.95),'rgba(0,0,0,1)'); gr.addColorStop(1,'rgba(0,0,0,0)');
-  g.fillStyle=gr; g.beginPath(); g.arc(0,0,1,0,Math.PI*2); g.fill(); g.restore(); f.maskV=(f.maskV||0)+1;
+/* one stroke is drawn on its own layer, then laid on the mask at the chosen strength, so a stroke never erases more than that */
+function maskDab(f,q){
+  const st=drag.stroke, g=st.getContext('2d'), s=tf().s, rx=brushR()/(s*Math.abs(SX(f))), ry=brushR()/(s*Math.abs(SY(f)));
+  const hard=Math.max(0,1-(+$('fsoft').value)/100);
+  g.save(); g.translate(q.x,q.y); g.scale(rx,ry);
+  const gr=g.createRadialGradient(0,0,0,0,0,1); gr.addColorStop(0,'rgba(0,0,0,1)');
+  if(hard>0) gr.addColorStop(hard*.95,'rgba(0,0,0,1)');
+  for(const t of [.25,.5,.75]){const x=hard*.95+(1-hard*.95)*t, a=Math.pow(1-t,2); gr.addColorStop(x,`rgba(0,0,0,${a.toFixed(3)})`)}
+  gr.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=gr; g.beginPath(); g.arc(0,0,1,0,Math.PI*2); g.fill(); g.restore();
+  applyStroke(f);
+}
+function applyStroke(f){
+  const m=newCanvas(f.src.width,f.src.height), g=m.getContext('2d'); if(drag.snap) g.drawImage(drag.snap,0,0);
+  g.globalAlpha=(+$('fstrength').value)/100; g.globalCompositeOperation=drag.restore?'destination-out':'source-over'; g.drawImage(drag.stroke,0,0);
+  f.mask=m; f.maskV=(f.maskV||0)+1;
 }
 function maskStroke(f,a,b,restore){const s=tf().s, step=Math.max(1,brushR()/(s*Math.max(Math.abs(SX(f)),.01))/3), d=Math.hypot(b.x-a.x,b.y-a.y), n=Math.max(1,Math.ceil(d/step));
-  for(let i=1;i<=n;i++) maskDab(f,{x:a.x+(b.x-a.x)*i/n,y:a.y+(b.y-a.y)*i/n},restore)}
+  for(let i=1;i<=n;i++) maskDab(f,{x:a.x+(b.x-a.x)*i/n,y:a.y+(b.y-a.y)*i/n})}
 function pushMask(f){(f.mundo=f.mundo||[]).push(f.mask?cloneCanvas(f.mask):null); if(f.mundo.length>15) f.mundo.shift()}
 function setBrush(m){brush=m; $('ferase').classList.toggle('tool-on',m==='erase'); $('frestore').classList.toggle('tool-on',m==='restore');
   $('ferase').setAttribute('aria-pressed',String(m==='erase')); $('frestore').setAttribute('aria-pressed',String(m==='restore')); cv.style.cursor=m?'none':''; draw()}
@@ -542,7 +553,7 @@ cv.addEventListener('pointerdown',e=>{
   }
   if(ptrs.size>2) return;
   const p=screenToImg(l.x,l.y), s=tf().s;
-  if(ph.float&&brush){const f=ph.float; pushMask(f); const q=floatLocal(f,p); maskDab(f,q,brush==='restore'); hover=p; drag={mode:'erase',last:q}; draw(); return}
+  if(ph.float&&brush){const f=ph.float; pushMask(f); const q=floatLocal(f,p); hover=p; drag={mode:'erase',last:q,restore:brush==='restore',snap:f.mask?cloneCanvas(f.mask):null,stroke:newCanvas(f.src.width,f.src.height)}; maskDab(f,q); draw(); return}
   if(ph.float){
     const fh=floatHandles(ph.float).find(h=>Math.hypot(h.x-p.x,h.y-p.y)<26/s);
     if(fh){drag={mode:'fstretch',k:fh.k}; return}
@@ -716,6 +727,7 @@ $('ferase').onclick=()=>setBrush(brush==='erase'?null:'erase');
 $('frestore').onclick=()=>setBrush(brush==='restore'?null:'restore');
 $('fmaskclr').onclick=()=>{const f=P().float; if(f&&f.mask){pushMask(f); f.mask=null; f.maskV=(f.maskV||0)+1; draw()}};
 $('fsoft').oninput=e=>{$('fsoftV').textContent=e.target.value};
+$('fstrength').oninput=e=>{$('fstrengthV').textContent=e.target.value+'%'};
 function holdBtn(id,fn,done){const el=$(id); let t=0, iv=0;
   const stop=()=>{if(t||iv){clearTimeout(t); clearInterval(iv); t=iv=0; done&&done()}};
   el.addEventListener('pointerdown',e=>{if(e.button>0) return; e.preventDefault(); fn(); t=setTimeout(()=>{iv=setInterval(fn,50)},350)});
