@@ -121,6 +121,11 @@ kbd{font:inherit;font-size:12px;background:#252933;border:1px solid var(--line);
 .overlay{position:fixed;inset:0;background:rgba(10,11,14,.94);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;z-index:20}
 .overlay img{max-height:70%;max-width:100%;border-radius:10px;border:1px solid var(--line)}
 @media (prefers-reduced-motion:reduce){.toast{transition:none}}
+.dropOv{position:fixed;inset:10px;z-index:30;border:2.5px dashed var(--accent);border-radius:18px;background:rgba(10,11,14,.82);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;pointer-events:none;font-size:20px;font-weight:700;text-align:center;padding:20px}
+.dropOv small{font-size:13px;font-weight:400;color:var(--muted)}
+.ptabw.dragging{opacity:.4}.ptabw.over .ptab{border:2px dashed var(--accent)}
+.dragOut{display:flex;align-items:center;gap:10px;justify-content:center;font-size:13px;color:var(--muted)}
+.dragOut img{width:56px;height:56px;object-fit:cover;border-radius:10px;border:1px solid var(--line);cursor:grab;background:var(--panel)}
 </style>
 
 <div dir="rtl" style="height:100%">
@@ -129,7 +134,7 @@ kbd{font:inherit;font-size:12px;background:#252933;border:1px solid var(--line);
 <section class="view" id="home">
   <div class="brand"><b>i<i>Swap</i></b><span>انسخ أي شيء من صورة والصقه في أخرى</span></div>
   <div style="display:flex;flex-direction:column;gap:10px">
-    <span class="lbl">اختر صورة أو صورتين أو ثلاث صور مرة واحدة</span>
+    <span class="lbl">اختر صورة أو صورتين أو ثلاث صور مرة واحدة<span class="desk">، أو اسحبها وأفلتها هنا</span></span>
     <div class="grid2">
       <label class="btn big pick" for="gal">اختر من المعرض<input type="file" id="gal" accept="image/*" multiple hidden></label>
       <label class="btn big" for="cam">التقاط صورة<input type="file" id="cam" accept="image/*" capture="environment" hidden></label>
@@ -246,6 +251,7 @@ kbd{font:inherit;font-size:12px;background:#252933;border:1px solid var(--line);
   <div class="lbl" style="text-align:center">اسحب الخط في المنتصف للمقارنة</div>
   <div style="display:flex;flex-direction:column;gap:10px">
     <button class="btn big primary" id="save">حفظ الصورة</button>
+    <div class="dragOut desk"><img id="dragOut" draggable="true" alt="النتيجة، اسحبها لحفظها"><span>أو اسحب الصورة من هنا إلى سطح المكتب أو أي برنامج</span></div>
     <div class="grid2">
       <button class="btn" id="rback2">رجوع للتعديل</button>
       <button class="btn" id="newswap">تبديل جديد</button>
@@ -253,6 +259,8 @@ kbd{font:inherit;font-size:12px;background:#252933;border:1px solid var(--line);
   </div>
 </section>
 </div>
+
+<div class="dropOv" id="dropOv" hidden><span id="dropTxt">أفلت الصور هنا</span><small id="dropSub"></small></div>
 
 <div class="overlay" id="keysOv" hidden>
   <div class="keys">
@@ -635,7 +643,7 @@ function renderPTabs(){
     const c=newCanvas(72,72); cover(c,ph.base); b.appendChild(c);
     const s=document.createElement('span'); s.textContent=(i+1)+(ph.float?' •':''); b.setAttribute('aria-label','صورة '+(i+1)); b.appendChild(s);
     b.onclick=()=>selectPhoto(i);
-    const w=document.createElement('div'); w.className='ptabw'; w.appendChild(b);
+    const w=document.createElement('div'); w.className='ptabw'; w.appendChild(b); tabDnD(w,i);
     const x=document.createElement('button'); x.className='ptabx'; x.textContent='×'; x.setAttribute('aria-label','إغلاق صورة '+(i+1));
     x.onclick=()=>closePhoto(i); w.appendChild(x); box.appendChild(w);
   });
@@ -794,7 +802,7 @@ document.addEventListener('keydown',e=>{
 });
 
 /* ---------- views ---------- */
-function go(v){['home','editor','result'].forEach(x=>$(x).hidden=x!==v); if(v==='editor'){resize(); refresh(true)} if(v==='result') drawCmp(); if(v==='home') renderHome()}
+function go(v){['home','editor','result'].forEach(x=>$(x).hidden=x!==v); if(v==='editor'){resize(); refresh(true)} if(v==='result'){drawCmp(); setDragOut()} if(v==='home') renderHome()}
 function renderHome(){
   const box=$('thumbs'); box.innerHTML='';
   photos.forEach((ph,i)=>{
@@ -830,6 +838,62 @@ function canRead(ph){try{ph.base.getContext('2d').getImageData(0,0,1,1); return 
 function alertHome(m){$('sampleNote').hidden=false; $('sampleNote').textContent=m}
 $('gal').onchange=e=>{loadFiles(e.target.files); e.target.value=''};
 $('cam').onchange=e=>{loadFiles(e.target.files); e.target.value=''};
+/* ---------- drag & drop: drop photos in, reorder tabs, drag the result out ---------- */
+const hasFiles=e=>e.dataTransfer&&[...e.dataTransfer.types].includes('Files');
+const view_=()=>['home','editor','result'].find(x=>!$(x).hidden);
+let dropN=0, tabDrag=null;
+function dropHint(){
+  const v=view_(), n=photos.length;
+  $('dropTxt').textContent='أفلت الصور هنا';
+  $('dropSub').textContent=v==='home'?(samples?'حتى ثلاث صور':`يمكن إضافة ${Math.max(0,3-n)} من 3`):(n<3?'ستُضاف كصورة جديدة':'ستحل محل الصورة الحالية، أو أفلتها على إحدى الصور في الأعلى');
+}
+addEventListener('dragenter',e=>{if(!hasFiles(e)) return; e.preventDefault(); if(dropN++===0){dropHint(); $('dropOv').hidden=false}});
+addEventListener('dragleave',e=>{if(!hasFiles(e)) return; if(--dropN<=0){dropN=0; $('dropOv').hidden=true}});
+addEventListener('dragover',e=>{if(hasFiles(e)){e.preventDefault(); e.dataTransfer.dropEffect='copy'}});
+addEventListener('drop',e=>{
+  if(!hasFiles(e)) return; e.preventDefault(); dropN=0; $('dropOv').hidden=true;
+  const files=[...e.dataTransfer.files].filter(f=>f.type.startsWith('image/')||!f.type);
+  if(!files.length){if(view_()==='editor') toast('أفلت ملف صورة (JPG أو PNG)'); else alertHome('أفلت ملف صورة (JPG أو PNG)'); return}
+  dropFiles(files);
+});
+async function dropFiles(files,at){
+  const v=view_();
+  if(v!=='editor'){if(v==='result') go('home'); loadFiles(files); return}
+  if(at==null&&photos.length>=3) at=cur;
+  if(at!=null){ // replace one photo
+    const ph=await readImage(files[0]); if(!ph){toast('تعذّر فتح هذه الصورة. جرّب JPG أو PNG'); return}
+    if(clip&&clip.ph===photos[at]) clip=null; photos[at]=ph; samples=false; target=null; cur=at; selectPhoto(cur); toast('تم تغيير الصورة '+(at+1)); return}
+  const room=3-photos.length, take=files.slice(0,room), arr=(await Promise.all(take.map(readImage))).filter(Boolean);
+  if(!arr.length){toast('تعذّر فتح هذه الصورة. جرّب JPG أو PNG'); return}
+  samples=false; photos.push(...arr); cur=photos.length-1; target=null; selectPhoto(cur);
+  toast(files.length>room?'أُضيفت '+arr.length+'، الحد الأقصى ثلاث صور':(arr.length>1?'أُضيفت '+arr.length+' صور':'أُضيفت الصورة'));
+}
+function tabDnD(w,i){
+  w.draggable=true;
+  w.addEventListener('dragstart',e=>{tabDrag=i; w.classList.add('dragging'); e.dataTransfer.effectAllowed='move'; e.dataTransfer.setData('text/plain','iswap-tab-'+i)});
+  w.addEventListener('dragend',()=>{tabDrag=null; w.classList.remove('dragging'); document.querySelectorAll('.ptabw.over').forEach(x=>x.classList.remove('over'))});
+  w.addEventListener('dragover',e=>{if(tabDrag!=null||hasFiles(e)){e.preventDefault(); w.classList.add('over')}});
+  w.addEventListener('dragleave',()=>w.classList.remove('over'));
+  w.addEventListener('drop',e=>{
+    w.classList.remove('over');
+    if(hasFiles(e)){e.preventDefault(); e.stopPropagation(); dropN=0; $('dropOv').hidden=true;
+      const fs=[...e.dataTransfer.files].filter(f=>f.type.startsWith('image/')||!f.type); if(fs.length) dropFiles(fs,i); return}
+    if(tabDrag==null||tabDrag===i) return; e.preventDefault();
+    const curPh=photos[cur], [m]=photos.splice(tabDrag,1); photos.splice(i,0,m); cur=photos.indexOf(curPh); target=null; tabDrag=null; refresh(true); toast('تم ترتيب الصور');
+  });
+}
+let dragURL=null, dragBlob=null;
+async function setDragOut(){
+  const im=$('dragOut'); if(!im) return; const out=finalCanvas();
+  dragBlob=await new Promise(r=>out.toBlob(r,'image/png')); if(!dragBlob) return;
+  if(dragURL) URL.revokeObjectURL(dragURL); dragURL=URL.createObjectURL(dragBlob); im.src=dragURL;
+}
+$('dragOut').addEventListener('dragstart',e=>{
+  if(!dragURL) return; const name=`iswap-${cur+1}.png`;
+  try{e.dataTransfer.setData('DownloadURL',`image/png:${name}:${dragURL}`)}catch(_){}
+  try{e.dataTransfer.items.add(new File([dragBlob],name,{type:'image/png'}))}catch(_){}
+  e.dataTransfer.effectAllowed='copy';
+});
 $('start').onclick=()=>{if(photos.length){cur=0; view.zoom=1; view.px=0; view.py=0; go('editor')}};
 $('back').onclick=()=>go('home');
 $('done').onclick=()=>go('result');
